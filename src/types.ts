@@ -21,7 +21,7 @@ export interface Player extends Entity {
   maxHp: number;
   invulnerable: boolean;
   invulnerableTimer: number;
-  powerUp: 'NONE' | 'TRIPLE_SHOT';
+  powerUp: 'NONE' | 'TRIPLE_SHOT' | 'SHOTGUN_UPGRADE' | 'HOMING_UPGRADE';
   powerUpTimer: number;
   shield: boolean;
   energy: number;
@@ -34,11 +34,12 @@ export interface Player extends Entity {
 export interface Bullet extends Entity {
   damage: number;
   angle: number;
-  type: WeaponType;
+  type?: WeaponType;
   range?: number;
   spawnX: number;
   spawnY: number;
   targetId?: string;
+  isEnemy?: boolean;
 }
 
 export type EnemyType = 'BASIC' | 'FAST' | 'HEAVY';
@@ -50,6 +51,7 @@ export interface Enemy extends Entity {
   scoreValue: number;
   color: string;
   glowColor: string;
+  lastShotTime?: number;
 }
 
 export type PowerUpType = 'TRIPLE_SHOT' | 'SHIELD' | 'SHOTGUN' | 'HOMING';

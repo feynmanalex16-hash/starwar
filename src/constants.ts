@@ -59,6 +59,33 @@ export const POWERUP_CONFIGS = {
   }
 };
 
+export const WEAPON_CONFIGS = {
+  BASIC: {
+    name: '标准激光',
+    description: '平衡型武器，适合各种场合。',
+    ultimate: '毁灭光束',
+    ultimateDesc: '发射一道巨大的持续光束，摧毁路径上的一切。',
+    stats: { damage: 60, range: 100, speed: 80, ease: 90 },
+    color: '#6366f1'
+  },
+  SHOTGUN: {
+    name: '散射重炮',
+    description: '近距离爆发极高，但射程有限。',
+    ultimate: '超新星爆发',
+    ultimateDesc: '向全方位发射大量高威力弹药，清空周围敌人。',
+    stats: { damage: 100, range: 30, speed: 50, ease: 60 },
+    color: '#ec4899'
+  },
+  HOMING: {
+    name: '追踪导弹',
+    description: '自动锁定敌人，无需精准瞄准。',
+    ultimate: '导弹风暴',
+    ultimateDesc: '释放数十枚高速追踪导弹，自动清理全屏目标。',
+    stats: { damage: 40, range: 90, speed: 60, ease: 100 },
+    color: '#8b5cf6'
+  }
+};
+
 export const ACHIEVEMENTS_DATA = [
   { id: 'first_blood', title: '第一滴血', description: '击毁第一架敌机', icon: 'Target' },
   { id: 'survivor', title: '生存者', description: '在单局游戏中生存超过60秒', icon: 'Shield' },

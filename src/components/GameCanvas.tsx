@@ -20,13 +20,15 @@ import {
   Particle, 
   EnemyType, 
   PowerUpType,
+  WeaponType,
   GameState
 } from '../types';
 import { soundService } from '../services/soundService';
 
 interface GameCanvasProps {
   gameState: GameState;
-  onGameOver: (score: number, level: number) => void;
+  initialWeapon: WeaponType;
+  onGameOver: (score: number, finalLevel: number) => void;
   onScoreUpdate: (score: number) => void;
   onLevelUpdate: (level: number) => void;
   onAchievementUnlock: (id: string) => void;
@@ -36,6 +38,7 @@ interface GameCanvasProps {
 
 const GameCanvas: React.FC<GameCanvasProps> = ({ 
   gameState, 
+  initialWeapon,
   onGameOver, 
   onScoreUpdate, 
   onLevelUpdate,
@@ -65,7 +68,7 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
     maxEnergy: 100,
     isUsingUltimate: false,
     ultimateTimer: 0,
-    weapon: 'BASIC'
+    weapon: initialWeapon
   });
 
   const bulletsRef = useRef<Bullet[]>([]);
@@ -113,7 +116,7 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
         energy: 0,
         isUsingUltimate: false,
         ultimateTimer: 0,
-        weapon: 'BASIC'
+        weapon: initialWeapon
       };
       bulletsRef.current = [];
       enemiesRef.current = [];
@@ -129,7 +132,7 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
       // Sync UI HP
       onHpUpdate(PLAYER_MAX_HP);
     }
-  }, [gameState, onHpUpdate]);
+  }, [gameState, onHpUpdate, initialWeapon]);
 
   // Input handling
   useEffect(() => {
@@ -218,7 +221,18 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
   const spawnPowerUp = (x: number, y: number) => {
     if (Math.random() > 0.15) return; // 15% chance
     
-    const types: PowerUpType[] = ['TRIPLE_SHOT', 'SHIELD', 'SHOTGUN', 'HOMING'];
+    // Base power-ups that are always available
+    let types: PowerUpType[] = ['SHIELD'];
+    
+    // Weapon-specific upgrades
+    if (initialWeapon === 'BASIC') {
+      types.push('TRIPLE_SHOT');
+    } else if (initialWeapon === 'SHOTGUN') {
+      types.push('SHOTGUN');
+    } else if (initialWeapon === 'HOMING') {
+      types.push('HOMING');
+    }
+    
     const type = types[Math.floor(Math.random() * types.length)];
     const config = POWERUP_CONFIGS[type];
     
@@ -270,40 +284,163 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
     // Ultimate Trigger
     if ((keysRef.current.has('KeyF') || keysRef.current.has('ShiftLeft')) && p.energy >= p.maxEnergy && !p.isUsingUltimate) {
       p.isUsingUltimate = true;
-      p.ultimateTimer = 5000; // 5 seconds of destruction
       p.energy = 0;
       wasEnergyMaxRef.current = false;
       soundService.playUltimateRelease();
-      onScoreUpdate(scoreRef.current); // Just to trigger UI refresh if needed, though we have onEnergyUpdate
+      
+      if (p.weapon === 'BASIC') {
+        p.ultimateTimer = 5000; // 5 seconds beam
+      } else if (p.weapon === 'SHOTGUN') {
+        p.ultimateTimer = 1000; // Quick burst
+        // Nova Blast: Fire dozens of heavy bullets in a circle
+        const count = 36;
+        for (let i = 0; i < count; i++) {
+          const angle = (i / count) * Math.PI * 2;
+          bulletsRef.current.push({
+            id: Math.random().toString(),
+            x: p.x + p.width / 2,
+            y: p.y + p.height / 2,
+            width: 12,
+            height: 12,
+            speed: 12,
+            damage: 10,
+            angle: angle,
+            type: 'SHOTGUN',
+            spawnX: p.x + p.width / 2,
+            spawnY: p.y + p.height / 2
+          });
+        }
+      } else if (p.weapon === 'HOMING') {
+        p.ultimateTimer = 3000; // 3 seconds of swarm
+      }
+      
+      onScoreUpdate(scoreRef.current);
     }
 
     if (p.isUsingUltimate) {
       p.ultimateTimer -= dt;
-      const beamCenterX = p.x + p.width / 2;
-      const beamHalfWidth = 40;
+      
+      if (p.weapon === 'BASIC') {
+        const beamCenterX = p.x + p.width / 2;
+        const beamHalfWidth = 40;
+        enemiesRef.current.forEach(e => {
+          if (e.y < p.y && e.x + e.width > beamCenterX - beamHalfWidth && e.x < beamCenterX + beamHalfWidth) {
+            e.hp = 0;
+            scoreRef.current += e.scoreValue;
+            onScoreUpdate(scoreRef.current);
+            createExplosion(e.x + e.width / 2, e.y + e.height / 2, e.color, 5);
+            e.y = GAME_HEIGHT + 100;
+          }
+        });
+      } else if (p.weapon === 'HOMING') {
+        // Swarm: Rapidly fire homing missiles
+        if (Math.floor(p.ultimateTimer / 100) % 2 === 0) {
+          let nearestEnemy: Enemy | null = null;
+          let minDist = Infinity;
+          enemiesRef.current.forEach(e => {
+            const dist = Math.hypot(e.x + e.width / 2 - (p.x + p.width / 2), e.y + e.height / 2 - p.y);
+            if (dist < minDist) {
+              minDist = dist;
+              nearestEnemy = e;
+            }
+          });
 
-      // Clear enemies in the beam path
-      enemiesRef.current.forEach(e => {
-        if (e.y < p.y && e.x + e.width > beamCenterX - beamHalfWidth && e.x < beamCenterX + beamHalfWidth) {
-          e.hp = 0;
-          scoreRef.current += e.scoreValue;
-          onScoreUpdate(scoreRef.current);
-          createExplosion(e.x + e.width / 2, e.y + e.height / 2, e.color, 5);
-          e.y = GAME_HEIGHT + 100; // Mark for removal
+          bulletsRef.current.push({
+            id: Math.random().toString(),
+            x: p.x + p.width / 2 + (Math.random() - 0.5) * 40,
+            y: p.y + (Math.random() - 0.5) * 40,
+            width: 8,
+            height: 4,
+            speed: 15,
+            damage: 2,
+            angle: Math.random() * Math.PI * 2,
+            type: 'HOMING',
+            spawnX: p.x + p.width / 2,
+            spawnY: p.y,
+            targetId: nearestEnemy ? (nearestEnemy as Enemy).id : undefined
+          });
         }
-      });
+      }
+      
       if (p.ultimateTimer <= 0) p.isUsingUltimate = false;
     }
 
-    if (keysRef.current.has('Space') && now - lastShotTimeRef.current > 250) {
-      const bulletDamage = 1;
-      const bulletType = p.weapon;
+    if (keysRef.current.has('Space')) {
+      let shotInterval = 250;
+      if (p.weapon === 'HOMING' && p.powerUp === 'HOMING_UPGRADE') {
+        shotInterval = 120; // Faster fire rate for upgraded homing
+      }
 
-      if (p.powerUp === 'TRIPLE_SHOT') {
-        // Triple shot logic remains for basic weapon or as a modifier
-        // But let's make it work with the current weapon
-        const angles = [-0.2, 0, 0.2];
-        angles.forEach(angle => {
+      if (now - lastShotTimeRef.current > shotInterval) {
+        const bulletDamage = 1;
+        const bulletType = p.weapon;
+
+        if (p.powerUp === 'TRIPLE_SHOT') {
+          const angles = [-0.2, 0, 0.2];
+          angles.forEach(angle => {
+            bulletsRef.current.push({
+              id: Math.random().toString(),
+              x: p.x + p.width / 2 - BULLET_WIDTH / 2,
+              y: p.y,
+              width: BULLET_WIDTH,
+              height: BULLET_HEIGHT,
+              speed: BULLET_SPEED,
+              damage: bulletDamage,
+              angle: angle,
+              type: bulletType,
+              spawnX: p.x + p.width / 2,
+              spawnY: p.y
+            });
+          });
+        } else if (bulletType === 'SHOTGUN') {
+          // Shotgun: 5 bullets (or 9 if upgraded)
+          const count = p.powerUp === 'SHOTGUN_UPGRADE' ? 9 : 5;
+          const spread = p.powerUp === 'SHOTGUN_UPGRADE' ? 1.0 : 0.6;
+          for (let i = 0; i < count; i++) {
+            const angle = (i / (count - 1) - 0.5) * spread;
+            bulletsRef.current.push({
+              id: Math.random().toString(),
+              x: p.x + p.width / 2 - BULLET_WIDTH / 2,
+              y: p.y,
+              width: BULLET_WIDTH * 1.5,
+              height: BULLET_HEIGHT * 0.8,
+              speed: BULLET_SPEED * 0.8,
+              damage: 2.5,
+              angle: angle,
+              type: 'SHOTGUN',
+              range: 250,
+              spawnX: p.x + p.width / 2,
+              spawnY: p.y
+            });
+          }
+        } else if (bulletType === 'HOMING') {
+          // Homing
+          let nearestEnemy: Enemy | null = null;
+          let minDist = Infinity;
+          enemiesRef.current.forEach(e => {
+            const dist = Math.hypot(e.x + e.width / 2 - (p.x + p.width / 2), e.y + e.height / 2 - p.y);
+            if (dist < minDist) {
+              minDist = dist;
+              nearestEnemy = e;
+            }
+          });
+
+          bulletsRef.current.push({
+            id: Math.random().toString(),
+            x: p.x + p.width / 2 - BULLET_WIDTH / 2,
+            y: p.y,
+            width: BULLET_WIDTH * 2,
+            height: BULLET_HEIGHT * 0.5,
+            speed: BULLET_SPEED * 0.7,
+            damage: 0.6,
+            angle: 0,
+            type: 'HOMING',
+            spawnX: p.x + p.width / 2,
+            spawnY: p.y,
+            targetId: nearestEnemy ? (nearestEnemy as Enemy).id : undefined
+          });
+        } else {
+          // Basic shot
           bulletsRef.current.push({
             id: Math.random().toString(),
             x: p.x + p.width / 2 - BULLET_WIDTH / 2,
@@ -312,77 +449,15 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
             height: BULLET_HEIGHT,
             speed: BULLET_SPEED,
             damage: bulletDamage,
-            angle: angle,
-            type: bulletType,
-            spawnX: p.x + p.width / 2,
-            spawnY: p.y
-          });
-        });
-      } else if (bulletType === 'SHOTGUN') {
-        // Shotgun: 5 bullets in a wide spread, short range, high damage
-        const count = 5;
-        const spread = 0.6;
-        for (let i = 0; i < count; i++) {
-          const angle = (i / (count - 1) - 0.5) * spread;
-          bulletsRef.current.push({
-            id: Math.random().toString(),
-            x: p.x + p.width / 2 - BULLET_WIDTH / 2,
-            y: p.y,
-            width: BULLET_WIDTH * 1.5,
-            height: BULLET_HEIGHT * 0.8,
-            speed: BULLET_SPEED * 0.8,
-            damage: 2.5, // High damage
-            angle: angle,
-            type: 'SHOTGUN',
-            range: 250, // Short range
+            angle: 0,
+            type: 'BASIC',
             spawnX: p.x + p.width / 2,
             spawnY: p.y
           });
         }
-      } else if (bulletType === 'HOMING') {
-        // Homing: Find nearest enemy
-        let nearestEnemy: Enemy | null = null;
-        let minDist = Infinity;
-        enemiesRef.current.forEach(e => {
-          const dist = Math.hypot(e.x + e.width / 2 - (p.x + p.width / 2), e.y + e.height / 2 - p.y);
-          if (dist < minDist) {
-            minDist = dist;
-            nearestEnemy = e;
-          }
-        });
-
-        bulletsRef.current.push({
-          id: Math.random().toString(),
-          x: p.x + p.width / 2 - BULLET_WIDTH / 2,
-          y: p.y,
-          width: BULLET_WIDTH * 2,
-          height: BULLET_HEIGHT * 0.5,
-          speed: BULLET_SPEED * 0.7,
-          damage: 0.6, // Low damage
-          angle: 0,
-          type: 'HOMING',
-          spawnX: p.x + p.width / 2,
-          spawnY: p.y,
-          targetId: nearestEnemy ? (nearestEnemy as Enemy).id : undefined
-        });
-      } else {
-        // Basic shot
-        bulletsRef.current.push({
-          id: Math.random().toString(),
-          x: p.x + p.width / 2 - BULLET_WIDTH / 2,
-          y: p.y,
-          width: BULLET_WIDTH,
-          height: BULLET_HEIGHT,
-          speed: BULLET_SPEED,
-          damage: bulletDamage,
-          angle: 0,
-          type: 'BASIC',
-          spawnX: p.x + p.width / 2,
-          spawnY: p.y
-        });
+        soundService.playShoot();
+        lastShotTimeRef.current = now;
       }
-      soundService.playShoot();
-      lastShotTimeRef.current = now;
     }
 
     // 3. Update Timers
@@ -397,11 +472,10 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
         // If the powerup was a weapon change, it's handled by weapon field
       }
     }
-    if (p.weapon !== 'BASIC' && p.powerUp === 'NONE') {
-      // If we have a weapon but no powerup active, check if we should reset
-      // Actually, let's use powerUpTimer for weapon duration too
+    if (p.weapon !== initialWeapon && p.powerUp === 'NONE') {
+      // If we have a weapon different from initial but no powerup active, check if we should reset
       if (p.powerUpTimer <= 0) {
-        p.weapon = 'BASIC';
+        p.weapon = initialWeapon;
       }
     }
 
@@ -451,12 +525,55 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
     });
 
     // 5. Update Enemies
-    if (Math.random() < 0.02 + (levelRef.current * 0.005)) {
+    if (Math.random() < 0.015 + (levelRef.current * 0.003)) {
       spawnEnemy();
     }
 
     enemiesRef.current.forEach(e => {
       e.y += e.speed;
+
+      // Enemy Firing Logic
+      const now = Date.now();
+      if (!e.lastShotTime) e.lastShotTime = now + Math.random() * 2000;
+      
+      const fireRate = 2000; // 2 seconds for all enemies
+      
+      if (now - e.lastShotTime > fireRate) {
+        if (e.type === 'BASIC') {
+          // Blue enemy fires one laser
+          bulletsRef.current.push({
+            id: Math.random().toString(),
+            x: e.x + e.width / 2 - BULLET_WIDTH / 2,
+            y: e.y + e.height,
+            width: BULLET_WIDTH,
+            height: BULLET_HEIGHT,
+            speed: 4,
+            damage: 1,
+            angle: Math.PI,
+            spawnX: e.x + e.width / 2,
+            spawnY: e.y + e.height,
+            isEnemy: true
+          });
+        } else if (e.type === 'HEAVY') {
+          // Red enemy fires two lasers
+          [e.width * 0.25, e.width * 0.75].forEach(offsetX => {
+            bulletsRef.current.push({
+              id: Math.random().toString(),
+              x: e.x + offsetX - BULLET_WIDTH / 2,
+              y: e.y + e.height,
+              width: BULLET_WIDTH,
+              height: BULLET_HEIGHT,
+              speed: 4,
+              damage: 1,
+              angle: Math.PI,
+              spawnX: e.x + offsetX,
+              spawnY: e.y + e.height,
+              isEnemy: true
+            });
+          });
+        }
+        e.lastShotTime = now;
+      }
     });
 
     // Check enemy escape
@@ -488,41 +605,68 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
     });
 
     // 9. Collision Detection
-    // Bullets vs Enemies
+    // Bullets vs Entities
     bulletsRef.current.forEach(b => {
-      enemiesRef.current.forEach(e => {
-        if (
-          b.x < e.x + e.width &&
-          b.x + b.width > e.x &&
-          b.y < e.y + e.height &&
-          b.y + b.height > e.y
-        ) {
-          e.hp -= b.damage;
-          b.y = -100; // Mark for removal
-          if (e.hp <= 0) {
-            scoreRef.current += e.scoreValue;
-            onScoreUpdate(scoreRef.current);
-            
-            // Gain Energy
-            p.energy = Math.min(p.maxEnergy, p.energy + (e.type === 'HEAVY' ? 15 : e.type === 'FAST' ? 8 : 5));
-            
-            enemiesDestroyedRef.current++;
+      if (b.isEnemy) {
+        // Enemy Bullet vs Player
+        if (!p.invulnerable && 
+            b.x < p.x + p.width &&
+            b.x + b.width > p.x &&
+            b.y < p.y + p.height &&
+            b.y + b.height > p.y) {
+          
+          if (p.shield) {
+            p.shield = false;
             soundService.playExplosion();
-            createExplosion(e.x + e.width / 2, e.y + e.height / 2, e.color);
-            spawnPowerUp(e.x + e.width / 2, e.y + e.height / 2);
-            e.y = GAME_HEIGHT + 100; // Mark for removal
-
-            // Achievement: First Blood
-            if (enemiesDestroyedRef.current === 1) {
-              onAchievementUnlock('first_blood');
-            }
-            // Achievement: Ace
-            if (scoreRef.current >= 10000) {
-              onAchievementUnlock('ace');
+            createExplosion(p.x + p.width / 2, p.y + p.height / 2, '#06b6d4', 20);
+          } else {
+            p.hp--;
+            onHpUpdate(p.hp);
+            soundService.playExplosion(true);
+            if (p.hp <= 0) {
+              onGameOver(scoreRef.current, levelRef.current);
             }
           }
+          p.invulnerable = true;
+          p.invulnerableTimer = 2000;
+          b.y = GAME_HEIGHT + 100; // Mark for removal
         }
-      });
+      } else {
+        // Player Bullet vs Enemies
+        enemiesRef.current.forEach(e => {
+          if (
+            b.x < e.x + e.width &&
+            b.x + b.width > e.x &&
+            b.y < e.y + e.height &&
+            b.y + b.height > e.y
+          ) {
+            e.hp -= b.damage;
+            b.y = -100; // Mark for removal
+            if (e.hp <= 0) {
+              scoreRef.current += e.scoreValue;
+              onScoreUpdate(scoreRef.current);
+              
+              // Gain Energy
+              p.energy = Math.min(p.maxEnergy, p.energy + (e.type === 'HEAVY' ? 15 : e.type === 'FAST' ? 8 : 5));
+              
+              enemiesDestroyedRef.current++;
+              soundService.playExplosion();
+              createExplosion(e.x + e.width / 2, e.y + e.height / 2, e.color);
+              spawnPowerUp(e.x + e.width / 2, e.y + e.height / 2);
+              e.y = GAME_HEIGHT + 100; // Mark for removal
+
+              // Achievement: First Blood
+              if (enemiesDestroyedRef.current === 1) {
+                onAchievementUnlock('first_blood');
+              }
+              // Achievement: Ace
+              if (scoreRef.current >= 10000) {
+                onAchievementUnlock('ace');
+              }
+            }
+          }
+        });
+      }
     });
     bulletsRef.current = bulletsRef.current.filter(b => b.y > -20);
     enemiesRef.current = enemiesRef.current.filter(e => e.y <= GAME_HEIGHT);
@@ -565,17 +709,28 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
         p.y + p.height > pu.y
       ) {
         powerUpsCollectedRef.current++;
+        soundService.playPowerUp();
         if (pu.type === 'TRIPLE_SHOT') {
           p.powerUp = 'TRIPLE_SHOT';
           p.powerUpTimer = POWERUP_CONFIGS.TRIPLE_SHOT.duration;
         } else if (pu.type === 'SHIELD') {
           p.shield = true;
         } else if (pu.type === 'SHOTGUN') {
-          p.weapon = 'SHOTGUN';
-          p.powerUpTimer = POWERUP_CONFIGS.SHOTGUN.duration;
+          if (initialWeapon === 'SHOTGUN') {
+            p.powerUp = 'SHOTGUN_UPGRADE';
+            p.powerUpTimer = POWERUP_CONFIGS.SHOTGUN.duration;
+          } else {
+            p.weapon = 'SHOTGUN';
+            p.powerUpTimer = POWERUP_CONFIGS.SHOTGUN.duration;
+          }
         } else if (pu.type === 'HOMING') {
-          p.weapon = 'HOMING';
-          p.powerUpTimer = POWERUP_CONFIGS.HOMING.duration;
+          if (initialWeapon === 'HOMING') {
+            p.powerUp = 'HOMING_UPGRADE';
+            p.powerUpTimer = POWERUP_CONFIGS.HOMING.duration;
+          } else {
+            p.weapon = 'HOMING';
+            p.powerUpTimer = POWERUP_CONFIGS.HOMING.duration;
+          }
         }
         pu.y = GAME_HEIGHT + 100; // Mark for removal
         
@@ -728,37 +883,60 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
     // Draw Ultimate Effect
     if (p.isUsingUltimate) {
       ctx.save();
-      const beamCenterX = p.x + p.width / 2;
-      const beamWidth = 80;
       
-      // Outer glow
-      const outerGradient = ctx.createLinearGradient(beamCenterX - beamWidth / 2, 0, beamCenterX + beamWidth / 2, 0);
-      outerGradient.addColorStop(0, 'transparent');
-      outerGradient.addColorStop(0.2, 'rgba(99, 102, 241, 0.3)');
-      outerGradient.addColorStop(0.5, 'rgba(99, 102, 241, 0.6)');
-      outerGradient.addColorStop(0.8, 'rgba(99, 102, 241, 0.3)');
-      outerGradient.addColorStop(1, 'transparent');
-      
-      ctx.fillStyle = outerGradient;
-      ctx.fillRect(beamCenterX - beamWidth / 2, 0, beamWidth, p.y);
-      
-      // Inner core
-      const innerGradient = ctx.createLinearGradient(beamCenterX - 15, 0, beamCenterX + 15, 0);
-      innerGradient.addColorStop(0, 'transparent');
-      innerGradient.addColorStop(0.5, 'rgba(255, 255, 255, 0.9)');
-      innerGradient.addColorStop(1, 'transparent');
-      
-      ctx.fillStyle = innerGradient;
-      ctx.fillRect(beamCenterX - 20, 0, 40, p.y);
-      
-      // Sparkles/Particles along the beam
-      for (let i = 0; i < 3; i++) {
-        const py = Math.random() * p.y;
-        const px = beamCenterX + (Math.random() - 0.5) * beamWidth;
-        ctx.fillStyle = '#ffffff';
+      if (p.weapon === 'BASIC') {
+        const beamCenterX = p.x + p.width / 2;
+        const beamWidth = 80;
+        
+        // Outer glow
+        const outerGradient = ctx.createLinearGradient(beamCenterX - beamWidth / 2, 0, beamCenterX + beamWidth / 2, 0);
+        outerGradient.addColorStop(0, 'transparent');
+        outerGradient.addColorStop(0.2, 'rgba(99, 102, 241, 0.3)');
+        outerGradient.addColorStop(0.5, 'rgba(99, 102, 241, 0.6)');
+        outerGradient.addColorStop(0.8, 'rgba(99, 102, 241, 0.3)');
+        outerGradient.addColorStop(1, 'transparent');
+        
+        ctx.fillStyle = outerGradient;
+        ctx.fillRect(beamCenterX - beamWidth / 2, 0, beamWidth, p.y);
+        
+        // Inner core
+        const innerGradient = ctx.createLinearGradient(beamCenterX - 15, 0, beamCenterX + 15, 0);
+        innerGradient.addColorStop(0, 'transparent');
+        innerGradient.addColorStop(0.5, 'rgba(255, 255, 255, 0.9)');
+        innerGradient.addColorStop(1, 'transparent');
+        
+        ctx.fillStyle = innerGradient;
+        ctx.fillRect(beamCenterX - 20, 0, 40, p.y);
+        
+        // Sparkles/Particles along the beam
+        for (let i = 0; i < 3; i++) {
+          const py = Math.random() * p.y;
+          const px = beamCenterX + (Math.random() - 0.5) * beamWidth;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(px, py, Math.random() * 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (p.weapon === 'SHOTGUN') {
+        // Nova Blast visual
+        const radius = (1 - p.ultimateTimer / 1000) * 400;
+        ctx.strokeStyle = 'rgba(236, 72, 153, 0.5)';
+        ctx.lineWidth = 10;
         ctx.beginPath();
-        ctx.arc(px, py, Math.random() * 3, 0, Math.PI * 2);
+        ctx.arc(p.x + p.width / 2, p.y + p.height / 2, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        
+        ctx.fillStyle = 'rgba(236, 72, 153, 0.2)';
         ctx.fill();
+      } else if (p.weapon === 'HOMING') {
+        // Swarm visual: Purple aura around player
+        ctx.shadowBlur = 30;
+        ctx.shadowColor = '#8b5cf6';
+        ctx.strokeStyle = '#8b5cf6';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x + p.width / 2, p.y + p.height / 2, 60 + Math.sin(Date.now() / 100) * 10, 0, Math.PI * 2);
+        ctx.stroke();
       }
       
       ctx.restore();
@@ -770,7 +948,12 @@ const GameCanvas: React.FC<GameCanvasProps> = ({
       ctx.translate(b.x + b.width / 2, b.y + b.height / 2);
       ctx.rotate(b.angle);
       
-      if (b.type === 'SHOTGUN') {
+      if (b.isEnemy) {
+        ctx.fillStyle = '#ef4444'; // Red for enemy bullets
+        ctx.shadowColor = '#ef4444';
+        ctx.shadowBlur = 8;
+        ctx.fillRect(-b.width / 2, -b.height / 2, b.width, b.height);
+      } else if (b.type === 'SHOTGUN') {
         ctx.fillStyle = '#ec4899';
         ctx.shadowColor = '#ec4899';
         ctx.shadowBlur = 8;

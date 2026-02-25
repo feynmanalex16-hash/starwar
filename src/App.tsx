@@ -7,12 +7,13 @@ import PauseScreen from './components/UI/PauseScreen';
 import GameOverScreen from './components/UI/GameOverScreen';
 import Sidebar from './components/UI/Sidebar';
 import AchievementPopup from './components/UI/AchievementPopup';
-import { GameState, Achievement } from './types';
-import { ACHIEVEMENTS_DATA, PLAYER_MAX_HP } from './constants';
+import { GameState, Achievement, WeaponType } from './types';
+import { ACHIEVEMENTS_DATA, PLAYER_MAX_HP, WEAPON_CONFIGS } from './constants';
 import { soundService } from './services/soundService';
 
 export default function App() {
   const [gameState, setGameState] = useState<GameState>('START');
+  const [selectedWeapon, setSelectedWeapon] = useState<WeaponType>('BASIC');
   const [score, setScore] = useState(0);
   const [level, setLevel] = useState(1);
   const [hp, setHp] = useState(PLAYER_MAX_HP);
@@ -110,7 +111,7 @@ export default function App() {
                 {/* Energy Bar */}
                 <div className="glass px-4 py-2 rounded-2xl flex flex-col gap-1 min-w-[120px]">
                   <div className="flex justify-between items-center">
-                    <span className="text-[8px] text-gray-400 uppercase tracking-widest">Ultimate</span>
+                    <span className="text-[8px] text-gray-400 uppercase tracking-widest">{WEAPON_CONFIGS[selectedWeapon].ultimate}</span>
                     <span className={`text-[8px] font-bold ${energy >= maxEnergy ? 'text-yellow-400 animate-pulse' : 'text-gray-500'}`}>
                       {energy >= maxEnergy ? 'READY (F)' : `${Math.floor((energy / maxEnergy) * 100)}%`}
                     </span>
@@ -146,6 +147,7 @@ export default function App() {
         <div className="flex-1 w-full h-full flex items-center justify-center bg-zinc-950">
           <GameCanvas 
             gameState={gameState}
+            initialWeapon={selectedWeapon}
             onGameOver={handleGameOver}
             onScoreUpdate={setScore}
             onLevelUpdate={setLevel}
@@ -161,7 +163,11 @@ export default function App() {
         {/* UI Overlays */}
         <AnimatePresence>
           {gameState === 'START' && (
-            <StartScreen onStart={handleStart} />
+            <StartScreen 
+              onStart={handleStart} 
+              selectedWeapon={selectedWeapon}
+              onWeaponSelect={setSelectedWeapon}
+            />
           )}
           {gameState === 'PAUSED' && (
             <PauseScreen 
